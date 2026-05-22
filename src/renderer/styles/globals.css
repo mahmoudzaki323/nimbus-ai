@@ -1,0 +1,398 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+
+  html,
+  body,
+  #root {
+    -webkit-app-region: no-drag;
+  }
+
+  :root {
+    /* Font family */
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", "SF Mono", Consolas, monospace;
+
+    /* Base radius */
+    --radius: 0.5rem;
+
+    /* Glass mode flag - set via JS on macOS with glass support */
+    --glass-opacity: 1;
+    --glass-blur: 0px;
+    --surface-opacity: 1;
+  }
+
+  /* Dark mode only - OKLCH color system per Product_spec.md Section 9.2 */
+  /* NOTE: Variables store raw OKLCH values; Tailwind config adds oklch() wrapper */
+  .dark {
+    /* Backgrounds (warm zinc, not pure black) */
+    --background: 0.178 0.006 285;
+    --background-solid: oklch(0.178 0.006 285);
+    --foreground: 0.985 0 0;
+
+    /* Cards & Elevated Surfaces */
+    --card: 0.21 0.006 285;
+    --card-foreground: 0.985 0 0;
+
+    /* Popovers & Dropdowns */
+    --popover: 0.235 0.006 285;
+    --popover-foreground: 0.985 0 0;
+
+    /* Primary Actions (modern blue accent) */
+    --primary: 0.6 0.2 250;
+    --primary-foreground: 0.985 0 0;
+
+    /* Secondary/Muted */
+    --secondary: 0.274 0.006 286;
+    --secondary-foreground: 0.985 0 0;
+    --muted: 0.274 0.006 286;
+    --muted-foreground: 0.705 0.015 286;
+
+    /* Accent (for highlights, not primary actions) */
+    --accent: 0.305 0.006 286;
+    --accent-foreground: 0.985 0 0;
+
+    /* Destructive */
+    --destructive: 0.577 0.245 27;
+    --destructive-foreground: 0.985 0 0;
+
+    /* Borders & Inputs - raw OKLCH values (alpha applied via Tailwind classes) */
+    --border: 0.34 0.006 286;
+    --input: 0.4 0.008 286;
+    --ring: 0.6 0.2 250;
+
+    /* Sidebar-specific (shadcn Sidebar component) */
+    --sidebar: 0.21 0.006 285;
+    --sidebar-foreground: 0.985 0 0;
+    --sidebar-primary: 0.6 0.2 250;
+    --sidebar-primary-foreground: 0.985 0 0;
+    --sidebar-accent: 0.274 0.006 286;
+    --sidebar-accent-foreground: 0.985 0 0;
+    --sidebar-border: 0.34 0.006 286;
+    --sidebar-ring: 0.6 0.2 250;
+
+    /* Chart Colors (for data visualization) */
+    --chart-1: 0.6 0.2 250;
+    --chart-2: 0.696 0.17 162;
+    --chart-3: 0.769 0.188 70;
+    --chart-4: 0.627 0.265 304;
+    --chart-5: 0.645 0.246 16;
+
+    /* Status indicators */
+    --status-recording: 0.723 0.219 142;
+    --status-paused: 0.795 0.184 86;
+    --status-syncing: 0.623 0.214 259;
+    --status-error: 0.577 0.245 27;
+
+    /* Shadows */
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
+    --shadow-glow: 0 0 20px rgba(59, 130, 246, 0.15);
+  }
+
+  /* Light mode - OKLCH color system */
+  .light {
+    /* Backgrounds */
+    --background: 0.985 0 0;
+    --background-solid: oklch(0.985 0 0);
+    --foreground: 0.178 0.006 285;
+
+    /* Cards & Elevated Surfaces */
+    --card: 0.97 0 0;
+    --card-foreground: 0.178 0.006 285;
+
+    /* Popovers & Dropdowns */
+    --popover: 0.985 0 0;
+    --popover-foreground: 0.178 0.006 285;
+
+    /* Primary Actions (modern blue accent) */
+    --primary: 0.55 0.2 250;
+    --primary-foreground: 0.985 0 0;
+
+    /* Secondary/Muted */
+    --secondary: 0.94 0.006 286;
+    --secondary-foreground: 0.178 0.006 285;
+    --muted: 0.94 0.006 286;
+    --muted-foreground: 0.45 0.015 286;
+
+    /* Accent */
+    --accent: 0.92 0.006 286;
+    --accent-foreground: 0.178 0.006 285;
+
+    /* Destructive */
+    --destructive: 0.577 0.245 27;
+    --destructive-foreground: 0.985 0 0;
+
+    /* Borders & Inputs */
+    --border: 0.84 0.004 286;
+    --input: 0.8 0.006 286;
+    --ring: 0.55 0.2 250;
+
+    /* Sidebar */
+    --sidebar: 0.97 0 0;
+    --sidebar-foreground: 0.178 0.006 285;
+    --sidebar-primary: 0.55 0.2 250;
+    --sidebar-primary-foreground: 0.985 0 0;
+    --sidebar-accent: 0.94 0.006 286;
+    --sidebar-accent-foreground: 0.178 0.006 285;
+    --sidebar-border: 0.84 0.004 286;
+    --sidebar-ring: 0.55 0.2 250;
+
+    /* Chart Colors */
+    --chart-1: 0.55 0.2 250;
+    --chart-2: 0.6 0.17 162;
+    --chart-3: 0.65 0.188 70;
+    --chart-4: 0.55 0.265 304;
+    --chart-5: 0.55 0.246 16;
+
+    /* Status indicators */
+    --status-recording: 0.6 0.219 142;
+    --status-paused: 0.7 0.184 86;
+    --status-syncing: 0.55 0.214 259;
+    --status-error: 0.577 0.245 27;
+
+    /* Shadows */
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.1);
+    --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.15);
+    --shadow-glow: 0 0 20px rgba(59, 130, 246, 0.1);
+  }
+
+  /* Glass Mode - applied when macOS Liquid Glass is active */
+  /* JavaScript adds .glass-mode class to html element when glass is supported */
+  .glass-mode {
+    --glass-opacity: 0.7;
+    --glass-blur: 20px;
+    --surface-opacity: 0.6;
+  }
+
+  .glass-mode .dark {
+    /* Override backgrounds for glass transparency */
+    --background-solid: transparent;
+  }
+
+  /* Color scheme - defaults to dark, but respects .dark/.light classes added by useTheme hook */
+  :root {
+    color-scheme: dark;
+  }
+
+  /* Light mode color scheme when .light class is present */
+  .light {
+    color-scheme: light;
+  }
+
+  /* Default to dark mode (useTheme hook will add appropriate class on load) */
+  html {
+    @apply dark;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  /* Default body - solid background for non-glass mode */
+  body {
+    @apply text-foreground;
+    font-family: var(--font-sans);
+    font-feature-settings: 'rlig' 1, 'calt' 1;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background: var(--background-solid, oklch(var(--background)));
+  }
+
+  /* Glass mode body - transparent background */
+  .glass-mode body {
+    background: transparent;
+  }
+
+  /* Selection styling */
+  ::selection {
+    background-color: oklch(0.6 0.2 250 / 30%);
+  }
+
+  /* Scrollbar styling for dark mode */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: oklch(var(--muted));
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: oklch(var(--muted-foreground) / 50%);
+  }
+}
+
+@layer components {
+
+  /* Transition utility classes per spec section 9.7 */
+  .transition-base {
+    @apply transition-all duration-150 ease-out;
+  }
+
+  .transition-slow {
+    @apply transition-all duration-300 ease-in-out;
+  }
+
+  .hover-lift {
+    @apply hover:scale-[1.02] hover:shadow-md transition-transform duration-150;
+  }
+
+  .focus-ring {
+    @apply focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background;
+  }
+
+  /* Recording indicator pulse animation */
+  .recording-indicator {
+    @apply bg-status-recording rounded-full;
+    animation: pulse-recording 2s ease-in-out infinite;
+  }
+
+  /* Button press feedback */
+  .btn-press {
+    @apply active:scale-[0.98] transition-transform;
+  }
+}
+
+@layer utilities {
+
+  /* Reduced motion support per spec section 9.16 */
+  @media (prefers-reduced-motion: reduce) {
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
+  /* Drag region for Electron titlebar */
+  .drag-region {
+    -webkit-app-region: drag;
+  }
+
+  .no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  /* Fullscreen mode detection */
+  /* In fullscreen, traffic lights are hidden so we need less left spacing */
+  :fullscreen .fullscreen\:w-3,
+  :-webkit-full-screen .fullscreen\:w-3 {
+    width: 0.75rem !important;
+  }
+
+  :fullscreen .fullscreen\:pl-3,
+  :-webkit-full-screen .fullscreen\:pl-3 {
+    padding-left: 0.75rem !important;
+  }
+
+  /* Glass-aware background - transparent in glass mode, solid otherwise */
+  .glass-bg {
+    background: var(--background-solid, oklch(var(--background)));
+  }
+
+  .glass-mode .glass-bg {
+    background: oklch(var(--background) / 0.6);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+  }
+
+  /* Glass card surface - slightly more opaque for readability */
+  .glass-card {
+    background: oklch(var(--card));
+  }
+
+  .glass-mode .glass-card {
+    background: oklch(var(--card) / 0.7);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+
+  /* Glass sidebar - distinct surface for navigation */
+  .glass-sidebar {
+    background: oklch(var(--sidebar));
+  }
+
+  .glass-mode .glass-sidebar {
+    background: oklch(var(--sidebar) / 0.5);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+  }
+
+  /* Floating Panel Specific Utilities */
+  /* macOS-style panel background aligned with app glass styling */
+  .floating-panel-bg {
+    background: oklch(var(--background));
+  }
+
+  .glass-mode .floating-panel-bg {
+    background: oklch(var(--background) / 0.6);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+  }
+
+  /* Native macOS control button hover states */
+  .floating-control-btn {
+    @apply relative flex items-center justify-center;
+    @apply rounded-md transition-colors duration-150;
+    @apply hover:bg-white/10 active:bg-white/15;
+  }
+
+  /* Subtle border for panels (inset so size stays consistent) */
+  .floating-border {
+    box-shadow:
+      inset 0 0 0 1px oklch(var(--border) / 0.6),
+      0 6px 18px rgba(0, 0, 0, 0.18);
+  }
+
+  .glass-mode .floating-border {
+    box-shadow:
+      inset 0 0 0 1px oklch(var(--border) / 0.5),
+      0 8px 24px rgba(0, 0, 0, 0.25);
+  }
+
+  /* Status indicator animations */
+  @keyframes pulse-recording {
+
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    50% {
+      opacity: 0.6;
+      transform: scale(0.95);
+    }
+  }
+
+  /* Question panel slide animation */
+  @keyframes slide-up-fade {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .animate-slide-up {
+    animation: slide-up-fade 0.2s ease-out;
+  }
+}

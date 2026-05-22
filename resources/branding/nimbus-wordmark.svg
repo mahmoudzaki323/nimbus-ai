@@ -1,0 +1,25 @@
+<svg width="2048" height="512" viewBox="0 0 128 32" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Nimbus wordmark">
+  <g transform="translate(2 2)">
+    <path
+      d="M14 2C7.925 2 3 6.925 3 13C3 19.075 7.925 24 14 24Z"
+      fill="#2563EB"
+      transform="translate(-1.2 -1.2)"
+    />
+    <path
+      d="M14 2C20.075 2 25 6.925 25 13C25 19.075 20.075 24 14 24Z"
+      fill="#2563EB"
+      transform="translate(1.2 1.2)"
+    />
+  </g>
+  <text
+    x="38"
+    y="21"
+    fill="#2563EB"
+    font-family="Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif"
+    font-size="16"
+    font-weight="600"
+    letter-spacing="-0.02em"
+  >
+    nimbus
+  </text>
+</svg>

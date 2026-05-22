@@ -1,0 +1,77 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+out/
+.vite/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Test coverage
+coverage/
+
+# Playwright
+playwright-report/
+test-results/
+
+# TypeScript
+*.tsbuildinfo
+
+# Electron
+*.asar
+
+# Electron Builder
+release/
+
+# Temporary files
+tmp/
+temp/
+
+# Local SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Screenshots and captures (local storage)
+captures/
+
+# Resources (built assets, not source)
+resources/*.icns
+resources/*.ico
+resources/*.png
+
+/src/generated/prisma
+
+# Serverless build artifacts
+backend/.serverless/
+
+# Internal task tracking (not to be committed)
+docs/TASKS.md
+docs/TASK_PROMPTS.md
+docs/LOCAL_DEV_BYPASS.md
+
+# Local multi-session discovery board (release readiness)
+.release-readiness-discovery/

@@ -1,0 +1,68 @@
+afterSign: scripts/notarize.js
+
+appId: com.nimbus.app
+productName: Nimbus
+copyright: Copyright (c) 2025 Nimbus
+
+directories:
+  output: dist
+  buildResources: resources
+
+files:
+  - out/**/*
+  - package.json
+  - "!node_modules/**/*.{md,txt,map}"
+  - "!node_modules/**/{test,tests,__tests__}/**"
+  - "!**/*.ts"
+  - "!**/*.tsx"
+  - "!src/**"
+
+asar: true
+asarUnpack:
+  - "node_modules/better-sqlite3/**"
+  - "node_modules/sharp/**"
+  - "node_modules/@img/**"
+  - "node_modules/uiohook-napi/**"
+  - "node_modules/active-win/**"
+  - "node_modules/@zakim24/electron-liquid-glass/**"
+
+mac:
+  category: public.app-category.productivity
+  icon: resources/icons/icon.icns
+  identity: "MAHMOUD YASSER,MAHMOUD ABOUZEID (SMN297J43D)"
+  hardenedRuntime: true
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  extendInfo:
+    NSScreenCaptureUsageDescription: "Nimbus needs screen recording access to capture your workflows."
+    NSAppleEventsUsageDescription: "Nimbus needs accessibility access to track app context."
+
+dmg:
+  artifactName: "${productName}-${version}-mac-arm64.${ext}"
+  title: "${productName} ${version}"
+  iconSize: 80
+  iconTextSize: 12
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+
+publish:
+  provider: github
+  owner: mabouzeid04
+  repo: nimbus
+  private: true
+  releaseType: release
+
+extraMetadata:
+  main: out/main/index.cjs

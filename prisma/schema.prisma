@@ -1,0 +1,434 @@
+// Nimbus Database Schema
+// PostgreSQL database schema for all core entities
+// See reasoning-refactor-spec.md Section 7.1 for data model details
+
+generator client {
+  provider   = "prisma-client-js"
+  output     = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================================
+// USERS
+// ============================================================================
+// User accounts with settings and subscription info
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique @db.VarChar(255)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  // JSONB columns for flexible data
+  settings     Json?    @db.JsonB  // UserSettings: capture_enabled, question_frequency, blocked_apps, etc.
+  subscription Json?    @db.JsonB  // SubscriptionInfo: plan, status, expires_at, etc.
+
+  // Stripe integration
+  stripeCustomerId      String?   @unique @map("stripe_customer_id") @db.VarChar(255)
+  stripeSubscriptionId  String?   @unique @map("stripe_subscription_id") @db.VarChar(255)
+  subscriptionUpdatedAt DateTime? @map("subscription_updated_at") @db.Timestamptz
+
+  // Relations
+  captures       Capture[]
+  tasks          Task[]
+  questions      Question[]
+  apiKeys        ApiKey[]
+  apiUsages      ApiUsage[]
+  workflows      Workflow[]
+  platforms      Platform[]
+  taskExecutions TaskExecution[]
+  agentNotes     AgentNote[]
+
+  @@map("users")
+}
+
+// ============================================================================
+// WORKFLOWS
+// ============================================================================
+// A complete recording session from Start to Stop
+model Workflow {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  name            String?   @db.VarChar(255) // User-provided session name (synced from task_sessions)
+  status          String    @default("recording") @db.VarChar(20) // recording | processing | completed | error
+  startedAt       DateTime  @map("started_at") @db.Timestamptz
+  endedAt         DateTime? @map("ended_at") @db.Timestamptz
+  captureCount    Int       @default(0) @map("capture_count")
+  analysisCount   Int       @default(0) @map("analysis_count")
+  totalTokensUsed Int       @default(0) @map("total_tokens_used")
+  summary         String?   @db.Text // AI-generated session summary (from Prompt B)
+  errorMessage    String?   @map("error_message") @db.Text // If status is "error"
+
+  // Relations
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  captures       Capture[]
+  analyses       Analysis[]
+  taskExecutions TaskExecution[]
+  questions      Question[]
+  apiUsages      ApiUsage[]
+
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([userId, startedAt(sort: Desc)], name: "workflows_user_started")
+  @@index([userId, status], name: "workflows_user_status")
+  @@map("workflows")
+}
+
+// ============================================================================
+// CAPTURES
+// ============================================================================
+// Individual screenshot captures with context metadata
+model Capture {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  timestamp          BigInt   // Unix timestamp in milliseconds
+
+  // Visual data
+  screenshotUrl      String?  @map("screenshot_url") @db.Text
+  screenshotHash     String?  @map("screenshot_hash") @db.VarChar(64) // For deduplication
+
+  // App context (JSONB: bundle_id, name, window_title)
+  activeApp          Json?    @map("active_app") @db.JsonB
+  activeUrl          String?  @map("active_url") @db.Text
+
+  // Event trigger info
+  triggerType        String?  @map("trigger_type") @db.VarChar(50) // click, keypress, app_switch, url_change, periodic
+  mousePosition      Json?    @map("mouse_position") @db.JsonB     // {x, y}
+  keyboardModifiers  Json?    @map("keyboard_modifiers") @db.JsonB // ["Cmd", "Shift", etc.]
+  screenDimensions   Json?    @map("screen_dimensions") @db.JsonB  // {width, height, scale}
+
+  // Workflow association
+  workflowId         String?  @map("workflow_id") @db.Uuid
+  position           Int?     // Order within workflow (1, 2, 3...)
+
+  // Relations
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workflow           Workflow? @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  analyses           Analysis[]
+  stepReferences     Step[]
+  questions          Question[]
+
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  // Indexes
+  @@index([userId, timestamp(sort: Desc)], name: "captures_user_timestamp")
+  @@index([workflowId, position], name: "captures_workflow_position")
+  @@index([screenshotHash], name: "captures_hash")
+  @@map("captures")
+}
+
+// ============================================================================
+// ANALYSES
+// ============================================================================
+// What the AI understood at one moment during a workflow
+model Analysis {
+  id                   String   @id @default(uuid()) @db.Uuid
+  workflowId           String   @map("workflow_id") @db.Uuid
+  captureId            String   @map("capture_id") @db.Uuid
+  position             Int      // Matches capture position
+
+  rawResponse          String   @map("raw_response") @db.Text // Full unmodified AI response (JSON string)
+  understanding        String   @db.Text // Extracted narrative (free-form text)
+  confidence           Float    // 0.0 to 1.0
+  understandingChanged Boolean  @default(false) @map("understanding_changed")
+
+  inputContext         Json     @map("input_context") @db.JsonB // { captureIds: [...], totalCaptures: N, sessionElapsed: "2m30s" }
+
+  latencyMs            Int      @map("latency_ms") // AI response time
+  tokensUsed           Json     @map("tokens_used") @db.JsonB // { input, output, total }
+
+  // Relations
+  workflow             Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  capture              Capture  @relation(fields: [captureId], references: [id], onDelete: Cascade)
+  questions            Question[]
+
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([workflowId, position], name: "analyses_workflow_position")
+  @@index([captureId], name: "analyses_capture")
+  @@map("analyses")
+}
+
+// ============================================================================
+// PLATFORMS
+// ============================================================================
+// Reusable knowledge about apps and websites the user interacts with
+model Platform {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+
+  name            String   @db.VarChar(255) // "Canvas LMS", "VS Code", "Gmail"
+  type            String   @db.VarChar(20)  // "app" | "website" | "both"
+  identifiers     Json     @db.JsonB        // { bundleIds: [...], domains: [...] }
+
+  knowledge       String   @default("") @db.Text // Free-form AI-generated text
+
+  firstSeenAt     DateTime @map("first_seen_at") @db.Timestamptz
+  lastSeenAt      DateTime @map("last_seen_at") @db.Timestamptz
+  workflowCount   Int      @default(0) @map("workflow_count")
+
+  // Relations
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  taskPlatforms   TaskPlatform[]
+  executionPlatforms TaskExecutionPlatform[]
+
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@unique([userId, name], name: "platforms_user_name_unique")
+  @@index([userId], name: "platforms_user")
+  @@map("platforms")
+}
+
+// ============================================================================
+// TASKS
+// ============================================================================
+// Named, reusable task patterns with AI-generated descriptions
+model Task {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+
+  name            String   @db.VarChar(255)
+  description     String   @default("") @db.Text // Free-form AI-generated (see spec section 6.2)
+
+  confidence      Float    @default(0.0) // 0.0 to 1.0
+  userVerified    Boolean  @default(false) @map("user_verified")
+  occurrenceCount Int      @default(0) @map("occurrence_count")
+
+  firstSeenAt     DateTime? @map("first_seen_at") @db.Timestamptz
+  lastSeenAt      DateTime? @map("last_seen_at") @db.Timestamptz
+
+  // Relations
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  executions      TaskExecution[]
+  taskPlatforms   TaskPlatform[]
+  agentNotes      AgentNote[]
+
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Indexes
+  @@index([userId, lastSeenAt(sort: Desc)], name: "tasks_user_last_seen")
+  @@index([userId, name], name: "tasks_user_name")
+  @@map("tasks")
+}
+
+// ============================================================================
+// AGENT NOTES
+// ============================================================================
+// Tips and learnings left by agents (or users) on tasks
+model AgentNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  taskId    String   @map("task_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  content   String   @db.Text           // max 1000 chars, enforced by Zod
+  source    String?  @db.VarChar(255)   // e.g. "claude-desktop", "cursor", "user"
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt(sort: Desc)])
+  @@index([userId])
+  @@map("agent_notes")
+}
+
+// ============================================================================
+// TASK PLATFORMS (join table: Task <-> Platform, many-to-many)
+// ============================================================================
+model TaskPlatform {
+  taskId     String @map("task_id") @db.Uuid
+  platformId String @map("platform_id") @db.Uuid
+
+  task       Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  platform   Platform @relation(fields: [platformId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, platformId])
+  @@map("task_platforms")
+}
+
+// ============================================================================
+// TASK EXECUTIONS
+// ============================================================================
+// A specific instance of performing a task within a workflow
+model TaskExecution {
+  id             String   @id @default(uuid()) @db.Uuid
+  taskId         String   @map("task_id") @db.Uuid
+  workflowId     String   @map("workflow_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+
+  startPosition  Int      @map("start_position") // Capture position in workflow where task started
+  endPosition    Int      @map("end_position")   // Capture position in workflow where task ended
+  startedAt      DateTime @map("started_at") @db.Timestamptz
+  endedAt        DateTime @map("ended_at") @db.Timestamptz
+
+  context        Json     @db.JsonB // { specificGoal, inputs, outcome, notes }
+
+  // Relations
+  task           Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  workflow       Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  steps          Step[]
+  executionPlatforms TaskExecutionPlatform[]
+
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([taskId, startedAt(sort: Desc)], name: "task_executions_task_started")
+  @@index([workflowId], name: "task_executions_workflow")
+  @@index([userId], name: "task_executions_user")
+  @@map("task_executions")
+}
+
+// ============================================================================
+// TASK EXECUTION PLATFORMS (join table: TaskExecution <-> Platform)
+// ============================================================================
+model TaskExecutionPlatform {
+  taskExecutionId String @map("task_execution_id") @db.Uuid
+  platformId      String @map("platform_id") @db.Uuid
+
+  taskExecution   TaskExecution @relation(fields: [taskExecutionId], references: [id], onDelete: Cascade)
+  platform        Platform      @relation(fields: [platformId], references: [id], onDelete: Cascade)
+
+  @@id([taskExecutionId, platformId])
+  @@map("task_execution_platforms")
+}
+
+// ============================================================================
+// STEPS
+// ============================================================================
+// Single action within a TaskExecution, described as AI-generated narrative
+model Step {
+  id               String   @id @default(uuid()) @db.Uuid
+  taskExecutionId  String   @map("task_execution_id") @db.Uuid
+  captureId        String   @map("capture_id") @db.Uuid
+  position         Int      // Order within task execution
+
+  description      String   @db.Text // Free-form AI-generated narrative (see spec section 6.2)
+
+  // Relations
+  taskExecution    TaskExecution @relation(fields: [taskExecutionId], references: [id], onDelete: Cascade)
+  capture          Capture       @relation(fields: [captureId], references: [id], onDelete: Cascade)
+
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([taskExecutionId, position], name: "steps_execution_position")
+  @@index([captureId], name: "steps_capture")
+  @@map("steps")
+}
+
+// ============================================================================
+// QUESTIONS
+// ============================================================================
+// User clarification requests from the AI understanding layer
+model Question {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+
+  // Workflow, analysis, and capture association
+  workflowId       String?   @map("workflow_id") @db.Uuid // Nullable for agent-initiated questions
+  analysisId       String?   @map("analysis_id") @db.Uuid // Which AI analysis generated this question
+  captureId        String?   @map("capture_id") @db.Uuid  // The capture frame that triggered this question
+
+  // Question content
+  questionText     String    @map("question_text") @db.Text
+  suggestedAnswers Json?     @map("suggested_answers") @db.JsonB // Array of suggested responses
+
+  // Status
+  status           String    @default("pending") @db.VarChar(20) // pending, answered, expired, dismissed
+  answer           String?   @db.Text
+  answeredAt       DateTime? @map("answered_at") @db.Timestamptz
+
+  // Timing
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  expiresAt        DateTime? @map("expires_at") @db.Timestamptz
+
+  // Relations
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workflow         Workflow? @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  analysis         Analysis? @relation(fields: [analysisId], references: [id])
+  capture          Capture?  @relation(fields: [captureId], references: [id], onDelete: SetNull)
+
+  // Indexes
+  @@index([userId, status], name: "questions_user_status")
+  @@index([workflowId], name: "questions_workflow")
+  @@index([analysisId], name: "questions_analysis")
+  @@index([captureId], name: "questions_capture")
+  @@map("questions")
+}
+
+// ============================================================================
+// API USAGE
+// ============================================================================
+// Tracks AI API usage (Grok) for cost monitoring
+model ApiUsage {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+
+  // Service info
+  service      String   @default("grok") @db.VarChar(50)
+  operation    String   @db.VarChar(100) // "prompt_a" | "prompt_b" | "platform_update"
+  model        String   @default("grok-4-1-fast") @db.VarChar(100)
+
+  // Token usage
+  inputTokens  Int      @map("input_tokens")
+  outputTokens Int      @map("output_tokens")
+  totalTokens  Int      @map("total_tokens")
+
+  // Cost tracking (in USD cents for precision)
+  costCents    Float    @map("cost_cents") // Changed to Float per spec
+
+  // Request metadata
+  workflowId   String?  @map("workflow_id") @db.Uuid
+  captureCount Int?     @map("capture_count")
+  success      Boolean  @default(true)
+  errorMessage String?  @map("error_message") @db.Text
+  latencyMs    Int?     @map("latency_ms")
+
+  source       String   @default("desktop") @db.VarChar(50)
+
+  // Relations
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workflow     Workflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+
+  // Timestamp
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  // Indexes
+  @@index([userId, createdAt(sort: Desc)], name: "api_usage_user_created")
+  @@index([workflowId], name: "api_usage_workflow")
+  @@map("api_usage")
+}
+
+// ============================================================================
+// API KEYS
+// ============================================================================
+// User-generated API keys for MCP API access
+model ApiKey {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+
+  // Key data
+  name        String    @db.VarChar(255)
+  keyPrefix   String    @map("key_prefix") @db.VarChar(12)
+  keyHash     String    @map("key_hash") @db.VarChar(128)
+
+  // Status
+  status      String    @default("active") @db.VarChar(20)
+
+  // Timestamps
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  lastUsedAt  DateTime? @map("last_used_at") @db.Timestamptz
+  expiresAt   DateTime? @map("expires_at") @db.Timestamptz
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz
+
+  // Relations
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Indexes
+  @@index([userId, status], name: "api_keys_user_status")
+  @@index([keyHash], name: "api_keys_hash")
+  @@map("api_keys")
+}
+

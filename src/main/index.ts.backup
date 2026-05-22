@@ -1,0 +1,421 @@
+import { app, globalShortcut } from 'electron'
+import { electronApp, optimizer } from '@electron-toolkit/utils'
+
+// Local modules
+import {
+  createMainWindow,
+  showMainWindow,
+  registerWindowLifecycleHandlers,
+  setAppQuitting,
+  destroyMainWindow
+} from './window-manager'
+import { registerIpcHandlers, checkPermissions, PermissionsStatus } from './ipc-handlers'
+import { createTray, updateTrayIcon, updateLastSyncTime, destroyTray, TrayCallbacks } from './tray-manager'
+import { initPowerMonitor, destroyPowerMonitor, SystemPowerState } from './power-monitor'
+import { registerAuthHandlers, tryAutoLogin, getCurrentUser } from './auth'
+
+// Local storage
+import { initStorage, shutdownStorage, isStorageInitialized } from './storage'
+import { registerStorageIpcHandlers, unregisterStorageIpcHandlers } from './storage/ipc'
+
+// Capture engine
+import {
+  registerCaptureIpcHandlers,
+  unregisterCaptureIpcHandlers,
+  startCaptureEngine,
+  stopCaptureEngine,
+  pauseCaptureEngine,
+  resumeCaptureEngine,
+  getCaptureEngineState,
+  getCaptureStatistics
+} from './capture'
+
+// Sync engine
+import {
+  registerSyncIpcHandlers,
+  unregisterSyncIpcHandlers,
+  initSyncService,
+  shutdownSyncService,
+  getSyncService
+} from './sync'
+
+// Question system
+import {
+  initQuestionService,
+  shutdownQuestionService,
+  registerQuestionIpcHandlers,
+  unregisterQuestionIpcHandlers
+} from './questions'
+
+// Understanding analyzer (local LLM for immediate question feedback)
+import { initAnalyzer, triggerAnalysis, shutdownAnalyzer } from './understanding'
+import { setCaptureCallbacks } from './capture'
+
+/**
+ * Nimbus Electron Main Process
+ *
+ * Features:
+ * - Frameless window with custom titlebar support
+ * - System tray with multiple states (recording, paused, syncing, error)
+ * - IPC communication between main and renderer
+ * - App lifecycle handlers (single instance, hide on close on macOS)
+ * - Power monitor integration for activity detection
+ * - Permissions check for screen recording and accessibility
+ */
+
+// Current recording state (tracked for tray and IPC state sync)
+let isRecording = false
+
+/**
+ * Toggle recording pause state
+ */
+function toggleRecording(): void {
+  const engineState = getCaptureEngineState()
+
+  if (engineState === 'stopped') {
+    // Start recording
+    const started = startCaptureEngine()
+    if (started) {
+      isRecording = true
+      updateTrayIcon('recording')
+      console.log('Recording started')
+
+      // Log initial capture count
+      const stats = getCaptureStatistics()
+      console.log(`Capture session started. Total captures: ${stats.totalCaptures}`)
+    } else {
+      console.error('Failed to start capture engine')
+    }
+  } else if (engineState === 'recording') {
+    // Pause recording
+    pauseCaptureEngine()
+    updateTrayIcon('paused')
+    console.log('Recording paused')
+  } else if (engineState === 'paused') {
+    // Resume recording
+    resumeCaptureEngine()
+    updateTrayIcon('recording')
+    console.log('Recording resumed')
+  }
+}
+
+/**
+ * Handle power state changes
+ */
+function handlePowerStateChange(state: SystemPowerState): void {
+  console.log(`Power state changed: ${state}`)
+  const engineState = getCaptureEngineState()
+
+  switch (state) {
+    case 'active':
+      // Resume recording if it was paused due to power state
+      if (engineState === 'paused' && isRecording) {
+        resumeCaptureEngine()
+        updateTrayIcon('recording')
+        console.log('Recording auto-resumed - system active')
+      }
+      break
+
+    case 'idle':
+      // The capture engine handles inactivity internally
+      console.log('System idle - capture engine will reduce capture frequency')
+      break
+
+    case 'locked':
+    case 'suspended':
+      // Pause recording when locked/suspended
+      if (engineState === 'recording') {
+        pauseCaptureEngine()
+        updateTrayIcon('paused')
+        console.log('Recording auto-paused due to power state')
+      }
+      break
+  }
+}
+
+/**
+ * Handle idle state changes
+ */
+function handleIdleStateChange(isIdle: boolean, idleTime: number): void {
+  console.log(`Idle state changed: ${isIdle ? 'idle' : 'active'}, idle time: ${idleTime}s`)
+}
+
+/**
+ * Handle battery state changes
+ */
+function handleBatteryChange(isOnBattery: boolean): void {
+  console.log(`Battery state: ${isOnBattery ? 'on battery' : 'on AC power'}`)
+  // Could adjust sync frequency based on power source
+}
+
+/**
+ * Setup sync service event listeners for tray updates
+ */
+function setupSyncEventListeners(
+  syncService: ReturnType<typeof getSyncService>
+): void {
+  syncService.on('status-change', (status) => {
+    // Update tray icon based on sync state
+    if (status.state === 'syncing') {
+      updateTrayIcon('syncing')
+    } else if (status.state === 'error') {
+      updateTrayIcon('error')
+    } else if (isRecording) {
+      updateTrayIcon('recording')
+    } else {
+      updateTrayIcon('paused')
+    }
+
+    // Update last sync time in tray
+    if (status.lastSyncTime) {
+      updateLastSyncTime(new Date(status.lastSyncTime))
+    }
+  })
+
+  syncService.on('batch-complete', () => {
+    // Restore normal tray icon after sync
+    if (isRecording) {
+      updateTrayIcon('recording')
+    } else {
+      updateTrayIcon('paused')
+    }
+  })
+}
+
+/**
+ * Check and log permissions status
+ */
+function logPermissionsStatus(): void {
+  const permissions: PermissionsStatus = checkPermissions()
+  console.log('Permissions status:')
+  console.log(`  Screen Recording: ${permissions.screenRecording}`)
+  console.log(`  Accessibility: ${permissions.accessibility}`)
+
+  if (permissions.screenRecording !== 'granted') {
+    console.warn('Screen recording permission not granted. Capture will not work.')
+  }
+}
+
+/**
+ * Tray callbacks
+ */
+const trayCallbacks: TrayCallbacks = {
+  onPauseResume: () => {
+    toggleRecording()
+  },
+  onOpenSettings: () => {
+    // Navigate to settings in the renderer
+    // The renderer will handle this via the URL or IPC
+    showMainWindow()
+  }
+}
+
+/**
+ * Initialize the application
+ */
+async function initializeApp(): Promise<void> {
+  // Set app user model id for Windows
+  electronApp.setAppUserModelId('com.nimbus.app')
+
+  // Initialize local storage system (SQLite + filesystem)
+  initStorage()
+  console.log('Local storage initialized')
+
+  // Register IPC handlers
+  registerIpcHandlers()
+  console.log('IPC handlers registered')
+
+  // Register storage IPC handlers
+  registerStorageIpcHandlers()
+  console.log('Storage IPC handlers registered')
+
+  // Register capture IPC handlers
+  registerCaptureIpcHandlers()
+  console.log('Capture IPC handlers registered')
+
+  // Register auth handlers
+  registerAuthHandlers()
+  console.log('Auth handlers registered')
+
+  // Register sync IPC handlers
+  registerSyncIpcHandlers()
+  console.log('Sync IPC handlers registered')
+
+  // Register question IPC handlers
+  registerQuestionIpcHandlers()
+  console.log('Question IPC handlers registered')
+
+  // Register window lifecycle handlers
+  registerWindowLifecycleHandlers()
+  console.log('Window lifecycle handlers registered')
+
+  // Default open or close DevTools by F12 in development
+  // and ignore CommandOrControl + R in production
+  app.on('browser-window-created', (_, window) => {
+    optimizer.watchWindowShortcuts(window)
+  })
+
+  // Create main window
+  const mainWindow = createMainWindow()
+  console.log('Main window created')
+
+  // Initialize question service with main window reference
+  initQuestionService(mainWindow || undefined)
+  console.log('Question service initialized')
+
+  // Create system tray
+  createTray(trayCallbacks)
+  console.log('System tray created')
+
+  // Initialize power monitor
+  initPowerMonitor({
+    onPowerStateChange: handlePowerStateChange,
+    onIdleStateChange: handleIdleStateChange,
+    onBatteryChange: handleBatteryChange
+  })
+  console.log('Power monitor initialized')
+
+  // Check permissions
+  logPermissionsStatus()
+
+  // Initialize sync service
+  const syncService = initSyncService()
+  setupSyncEventListeners(syncService)
+  console.log('Sync service initialized')
+
+  // Register global shortcuts
+  registerGlobalShortcuts()
+  console.log('Global shortcuts registered')
+
+  // Try to auto-login with stored credentials
+  const autoLoginSuccess = await tryAutoLogin()
+  console.log(`Auto-login: ${autoLoginSuccess ? 'success' : 'no stored credentials'}`)
+
+  // Start sync service if authenticated
+  if (autoLoginSuccess) {
+    syncService.start()
+    console.log('Sync service started (auto-login successful)')
+
+    // Initialize understanding analyzer with user ID
+    const user = await getCurrentUser()
+    if (user) {
+      initAnalyzer(user.id)
+      console.log('Understanding analyzer initialized')
+
+      // Set up capture callbacks to trigger analysis after each capture
+      setCaptureCallbacks({
+        onCapture: () => {
+          // Trigger analysis after each capture (debounced internally)
+          triggerAnalysis()
+        }
+      })
+      console.log('Capture callbacks set for understanding analyzer')
+    }
+  }
+
+  // Start in paused state by default
+  // User must explicitly start recording
+  updateTrayIcon('paused')
+}
+
+/**
+ * Register global keyboard shortcuts
+ */
+function registerGlobalShortcuts(): void {
+  // Toggle recording (Cmd+Shift+R)
+  globalShortcut.register('CommandOrControl+Shift+R', () => {
+    toggleRecording()
+  })
+
+  // Show dashboard (Cmd+D) - only works when app has focus
+  // This is handled by menu accelerators for global access
+}
+
+/**
+ * Clean up before quit
+ */
+function cleanup(): void {
+  console.log('Cleaning up...')
+
+  // Unregister global shortcuts
+  globalShortcut.unregisterAll()
+
+  // Stop capture engine and unregister IPC handlers
+  stopCaptureEngine()
+  unregisterCaptureIpcHandlers()
+  console.log('Capture engine stopped')
+
+  // Shutdown sync service and unregister IPC handlers
+  shutdownSyncService()
+  unregisterSyncIpcHandlers()
+  console.log('Sync service stopped')
+
+  // Shutdown question service and unregister IPC handlers
+  shutdownQuestionService()
+  unregisterQuestionIpcHandlers()
+  console.log('Question service stopped')
+
+  // Shutdown understanding analyzer
+  shutdownAnalyzer()
+  console.log('Understanding analyzer stopped')
+
+  // Unregister storage IPC handlers
+  unregisterStorageIpcHandlers()
+
+  // Shutdown local storage system
+  if (isStorageInitialized()) {
+    shutdownStorage()
+    console.log('Local storage shutdown')
+  }
+
+  // Destroy power monitor
+  destroyPowerMonitor()
+
+  // Destroy tray
+  destroyTray()
+
+  // Destroy main window
+  destroyMainWindow()
+
+  console.log('Cleanup complete')
+}
+
+// =============================================================================
+// App Entry Point
+// =============================================================================
+
+// Request single instance lock
+const gotTheLock = app.requestSingleInstanceLock()
+
+if (!gotTheLock) {
+  // Another instance is already running
+  console.log('Another instance is already running. Quitting.')
+  app.quit()
+} else {
+  // Handle second instance attempt
+  app.on('second-instance', () => {
+    // Someone tried to run a second instance, focus our window
+    console.log('Second instance attempted, focusing existing window')
+    showMainWindow()
+  })
+
+  // App is ready
+  app.whenReady().then(() => {
+    initializeApp().catch((error) => {
+      console.error('Failed to initialize app:', error)
+      app.quit()
+    })
+  })
+
+  // Handle before-quit
+  app.on('before-quit', () => {
+    setAppQuitting(true)
+    cleanup()
+  })
+
+  // Handle will-quit
+  app.on('will-quit', () => {
+    // Final cleanup
+    globalShortcut.unregisterAll()
+  })
+}

@@ -1,0 +1,40 @@
+<svg
+  width="1024"
+  height="1024"
+  viewBox="0 0 1024 1024"
+  fill="none"
+  xmlns="http://www.w3.org/2000/svg"
+  role="img"
+  aria-label="Nimbus OAuth identity logo"
+>
+  <!-- White card ensures high contrast in Google upload previews -->
+  <rect x="48" y="48" width="928" height="928" rx="196" fill="#FFFFFF" stroke="#DBEAFE" stroke-width="8" />
+
+  <!-- Nimbus mark -->
+  <g transform="translate(352 192) scale(10)">
+    <path
+      d="M16 4C9.373 4 4 9.373 4 16C4 22.627 9.373 28 16 28Z"
+      fill="#2563EB"
+      transform="translate(-1.5 -1.5)"
+    />
+    <path
+      d="M16 4C22.627 4 28 9.373 28 16C28 22.627 22.627 28 16 28Z"
+      fill="#2563EB"
+      transform="translate(1.5 1.5)"
+    />
+  </g>
+
+  <!-- Text-forward treatment for Google brand verification -->
+  <text
+    x="512"
+    y="670"
+    fill="#0F172A"
+    font-family="Inter, Avenir Next, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif"
+    font-size="156"
+    font-weight="700"
+    letter-spacing="0.04em"
+    text-anchor="middle"
+  >
+    NIMBUS
+  </text>
+</svg>

@@ -1,0 +1,18 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      NIMBUS_API_KEY:
+        type: string
+        description: "Your Nimbus API key (get it from Settings → Account in the Nimbus app)"
+    required:
+      - NIMBUS_API_KEY
+  commandFunction: |-
+    (config) => ({
+      command: 'npx',
+      args: ['-y', '@nimbus-app/mcp'],
+      env: {
+        NIMBUS_API_KEY: config.NIMBUS_API_KEY
+      }
+    })

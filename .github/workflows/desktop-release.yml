@@ -1,0 +1,77 @@
+name: Desktop Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-mac:
+    name: Build macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      # Python 3.12+ removed distutils, but node-gyp needs it for native modules
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # Build the electron-vite app + electron-builder package
+      - name: Build and package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Build-time env vars (baked into the app by electron.vite.config.ts)
+          API_BASE_URL: ${{ secrets.PROD_API_BASE_URL }}
+          SUPABASE_URL: ${{ secrets.PROD_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.PROD_SUPABASE_ANON_KEY }}
+          SUPABASE_REDIRECT_URL: nimbus://auth/callback
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+          POSTHOG_HOST: ${{ secrets.POSTHOG_HOST }}
+          # Auto-updater token for private repos (a GitHub PAT with contents:read scope).
+          # Not needed if the repo is public. Set as a repository secret if needed.
+          UPDATER_GITHUB_TOKEN: ${{ secrets.UPDATER_GITHUB_TOKEN }}
+          # Code signing
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          # Notarization
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run package:mac
+
+      # Create GitHub Release with assets
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.yml
+          draft: false
+          generate_release_notes: true
+          body: |
+            ## Installation (macOS)
+
+            1. Download **Nimbus-${{ github.ref_name }}-mac-arm64.dmg** below
+            2. Open the DMG and drag Nimbus to Applications
+            3. Grant Screen Recording and Accessibility permissions when prompted
+
+            ---
+
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

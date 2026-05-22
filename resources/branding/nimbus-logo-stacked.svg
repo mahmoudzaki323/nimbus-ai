@@ -1,0 +1,37 @@
+<svg
+  width="1024"
+  height="1024"
+  viewBox="0 0 1024 1024"
+  fill="none"
+  xmlns="http://www.w3.org/2000/svg"
+  role="img"
+  aria-label="Nimbus stacked logo"
+>
+  <!-- Centered Nimbus mark -->
+  <g transform="translate(272 120) scale(15)">
+    <path
+      d="M16 4C9.373 4 4 9.373 4 16C4 22.627 9.373 28 16 28Z"
+      fill="#2563EB"
+      transform="translate(-1.5 -1.5)"
+    />
+    <path
+      d="M16 4C22.627 4 28 9.373 28 16C28 22.627 22.627 28 16 28Z"
+      fill="#2563EB"
+      transform="translate(1.5 1.5)"
+    />
+  </g>
+
+  <!-- Centered wordmark for constrained OAuth logo slots -->
+  <text
+    x="512"
+    y="790"
+    fill="#1D4ED8"
+    font-family="Inter, Avenir Next, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif"
+    font-size="138"
+    font-weight="600"
+    letter-spacing="-0.02em"
+    text-anchor="middle"
+  >
+    nimbus
+  </text>
+</svg>

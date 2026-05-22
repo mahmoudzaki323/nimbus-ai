@@ -1,0 +1,662 @@
+openapi: 3.1.0
+info:
+  title: Nimbus MCP API
+  description: |
+    Model Context Protocol (MCP) API for accessing user workflow memory.
+
+    This API allows AI agents to query a user's captured workflows, get step-by-step
+    instructions for tasks, and request clarification from users.
+
+    ## Authentication
+
+    All endpoints require an API key passed in the `X-Api-Key` header.
+    API keys can be generated in the Nimbus dashboard.
+
+    ## Rate Limits
+
+    - 100 requests per minute per API key
+    - 1,000 requests per hour per API key
+    - 10,000 requests per day per API key
+
+    Rate limit headers are included in all responses:
+    - `X-RateLimit-Limit`: Current rate limit
+    - `X-RateLimit-Remaining`: Remaining requests in window
+    - `X-RateLimit-Reset`: Unix timestamp when limit resets
+
+  version: 1.0.0
+  contact:
+    name: Nimbus Support
+    url: https://nimbusai.cloud/support
+    email: support@nimbusai.cloud
+  license:
+    name: Proprietary
+    url: https://nimbusai.cloud/terms
+
+servers:
+  - url: https://api.nimbusai.cloud/mcp/v1
+    description: Production API
+  - url: https://api.staging.nimbusai.cloud/mcp/v1
+    description: Staging API
+
+security:
+  - ApiKeyAuth: []
+
+tags:
+  - name: Tools
+    description: MCP tool endpoints
+  - name: Questions
+    description: User question management
+
+paths:
+  /tools:
+    get:
+      operationId: getTools
+      summary: Get available MCP tools
+      description: Returns the list of available MCP tools with their schemas.
+      tags:
+        - Tools
+      responses:
+        '200':
+          description: Tools manifest
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      tools:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/MCPTool'
+                      version:
+                        type: string
+                        example: "1.0.0"
+                      server:
+                        type: object
+                        properties:
+                          name:
+                            type: string
+                            example: "nimbus-mcp"
+                          description:
+                            type: string
+                          documentation_url:
+                            type: string
+                            format: uri
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /tools/nimbus_search_workflows:
+    post:
+      operationId: searchWorkflows
+      summary: Search for workflows
+      description: |
+        Search for workflows by natural language query.
+        Returns matching workflows with relevance scores.
+      tags:
+        - Tools
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchWorkflowsInput'
+            examples:
+              basic:
+                summary: Basic search
+                value:
+                  query: "submit homework to Canvas"
+                  limit: 5
+              filtered:
+                summary: Filtered search
+                value:
+                  query: "file expense report"
+                  limit: 10
+                  app_filter: "com.company.expensify"
+                  time_range:
+                    start: "2026-01-01T00:00:00Z"
+                    end: "2026-02-01T00:00:00Z"
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SearchWorkflowsOutput'
+                  meta:
+                    $ref: '#/components/schemas/ResponseMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /tools/nimbus_get_workflow_steps:
+    post:
+      operationId: getWorkflowSteps
+      summary: Get workflow steps
+      description: |
+        Get detailed step-by-step sequence for a workflow.
+        Returns ordered steps with screenshots, actions, and reasoning.
+      tags:
+        - Tools
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GetWorkflowStepsInput'
+            examples:
+              full:
+                summary: Full details
+                value:
+                  task_id: "550e8400-e29b-41d4-a716-446655440000"
+                  include_screenshots: true
+                  include_reasoning: true
+              minimal:
+                summary: Minimal (no screenshots)
+                value:
+                  task_id: "550e8400-e29b-41d4-a716-446655440000"
+                  include_screenshots: false
+                  include_reasoning: false
+      responses:
+        '200':
+          description: Workflow steps
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GetWorkflowStepsOutput'
+                  meta:
+                    $ref: '#/components/schemas/ResponseMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /tools/nimbus_get_context:
+    post:
+      operationId: getContext
+      summary: Get contextual information
+      description: |
+        Get contextual information about a specific screen or action.
+        Returns relevant captures and user patterns.
+      tags:
+        - Tools
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GetContextInput'
+            examples:
+              basic:
+                summary: Basic context query
+                value:
+                  query: "where is the submit button on Canvas?"
+              detailed:
+                summary: With screen description
+                value:
+                  query: "how do I submit an assignment?"
+                  current_screen_description: "I see a Canvas page with 'CS101' header and a list of assignments"
+                  app: "Safari"
+      responses:
+        '200':
+          description: Context information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GetContextOutput'
+                  meta:
+                    $ref: '#/components/schemas/ResponseMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /tools/nimbus_ask_user:
+    post:
+      operationId: askUser
+      summary: Queue a question for the user
+      description: |
+        Queue a question for the user (async). The user will be
+        notified via the desktop app and can respond when convenient.
+      tags:
+        - Tools
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskUserInput'
+            examples:
+              basic:
+                summary: Basic question
+                value:
+                  question: "Which email address should I use for this form?"
+              detailed:
+                summary: With context and suggestions
+                value:
+                  question: "Which email address should I use for this form?"
+                  context: "I'm filling out a job application and there are multiple email fields"
+                  suggested_answers:
+                    - "Work email"
+                    - "Personal email"
+                    - "Neither - skip this field"
+      responses:
+        '201':
+          description: Question queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AskUserOutput'
+                  meta:
+                    $ref: '#/components/schemas/ResponseMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /questions/{questionId}:
+    get:
+      operationId: getQuestionStatus
+      summary: Get question status
+      description: Check the status of a previously queued question.
+      tags:
+        - Questions
+      parameters:
+        - name: questionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Question ID from ask_user response
+      responses:
+        '200':
+          description: Question status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      question_id:
+                        type: string
+                        format: uuid
+                      question:
+                        type: string
+                      status:
+                        type: string
+                        enum: [pending, answered, expired, dismissed]
+                      answer:
+                        type: string
+                        nullable: true
+                      answered_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      created_at:
+                        type: string
+                        format: date-time
+                      expires_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: API key obtained from Nimbus dashboard
+
+  schemas:
+    MCPTool:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Tool identifier
+        description:
+          type: string
+          description: Human-readable description
+        inputSchema:
+          type: object
+          description: JSON Schema for tool input
+
+    SearchWorkflowsInput:
+      type: object
+      required:
+        - query
+      properties:
+        query:
+          type: string
+          minLength: 1
+          description: Natural language description of what you're looking for
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 5
+          description: Maximum workflows to return
+        app_filter:
+          type: string
+          description: Filter to specific app bundle ID
+        time_range:
+          type: object
+          properties:
+            start:
+              type: string
+              format: date-time
+            end:
+              type: string
+              format: date-time
+
+    SearchWorkflowsOutput:
+      type: object
+      properties:
+        workflows:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowResult'
+        total_matches:
+          type: integer
+
+    WorkflowResult:
+      type: object
+      properties:
+        task_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        relevance_score:
+          type: number
+        step_count:
+          type: integer
+        last_performed:
+          type: string
+          format: date-time
+          nullable: true
+        apps_involved:
+          type: array
+          items:
+            type: string
+        preview_url:
+          type: string
+          format: uri
+          nullable: true
+
+    GetWorkflowStepsInput:
+      type: object
+      required:
+        - task_id
+      properties:
+        task_id:
+          type: string
+          format: uuid
+          description: Task ID from search results
+        include_screenshots:
+          type: boolean
+          default: true
+          description: Include screenshot URLs
+        include_reasoning:
+          type: boolean
+          default: true
+          description: Include WHY for each step
+
+    GetWorkflowStepsOutput:
+      type: object
+      properties:
+        task:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            intent:
+              type: string
+              nullable: true
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowStep'
+
+    WorkflowStep:
+      type: object
+      properties:
+        position:
+          type: integer
+        screenshot_url:
+          type: string
+          format: uri
+        action:
+          type: object
+          properties:
+            type:
+              type: string
+              enum: [click, type, navigate, scroll, select, wait]
+            target:
+              type: string
+            value:
+              type: string
+        intent:
+          type: string
+        reasoning:
+          type: string
+        expected_screen:
+          type: string
+        ui_hints:
+          type: object
+          properties:
+            look_for:
+              type: array
+              items:
+                type: string
+            avoid:
+              type: array
+              items:
+                type: string
+            alternative_paths:
+              type: array
+              items:
+                type: string
+
+    GetContextInput:
+      type: object
+      required:
+        - query
+      properties:
+        query:
+          type: string
+          minLength: 1
+          description: What you want to know
+        current_screen_description:
+          type: string
+          description: Description of what you're currently seeing
+        app:
+          type: string
+          description: Current app context
+
+    GetContextOutput:
+      type: object
+      properties:
+        relevant_captures:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContextCapture'
+        summary:
+          type: string
+          description: Summary of user patterns
+
+    ContextCapture:
+      type: object
+      properties:
+        capture_id:
+          type: string
+          format: uuid
+        screenshot_url:
+          type: string
+          format: uri
+          nullable: true
+        context:
+          type: string
+        action_taken:
+          type: string
+          nullable: true
+        reasoning:
+          type: string
+          nullable: true
+
+    AskUserInput:
+      type: object
+      required:
+        - question
+      properties:
+        question:
+          type: string
+          minLength: 1
+          description: Question to ask the user
+        context:
+          type: string
+          description: Why you're asking
+        suggested_answers:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+
+    AskUserOutput:
+      type: object
+      properties:
+        question_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [queued]
+        estimated_response_time:
+          type: string
+
+    ResponseMeta:
+      type: object
+      properties:
+        requestId:
+          type: string
+        took:
+          type: integer
+          description: Response time in milliseconds
+        pagination:
+          type: object
+          properties:
+            offset:
+              type: integer
+            limit:
+              type: integer
+            total:
+              type: integer
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: object
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: BAD_REQUEST
+              message: Invalid request body
+
+    Unauthorized:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Invalid or missing API key
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: NOT_FOUND
+              message: Task not found
+
+    RateLimited:
+      description: Rate limit exceeded
+      headers:
+        X-RateLimit-Limit:
+          schema:
+            type: integer
+          description: Rate limit for this window
+        X-RateLimit-Remaining:
+          schema:
+            type: integer
+          description: Remaining requests
+        X-RateLimit-Reset:
+          schema:
+            type: integer
+          description: Unix timestamp when limit resets
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: RATE_LIMITED
+              message: Rate limit exceeded. Try again later.

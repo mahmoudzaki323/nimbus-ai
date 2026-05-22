@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "renderer",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["vite", "--config", "electron.vite.config.ts", "--port", "5173"],
+      "port": 5173
+    }
+  ],
+  "autoVerify": false
+}

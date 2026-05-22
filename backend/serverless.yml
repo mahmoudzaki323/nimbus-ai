@@ -1,0 +1,779 @@
+service: nimbus-api
+
+frameworkVersion: '4'
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'dev'}
+  region: ${opt:region, 'us-east-2'}
+  memorySize: 256
+  timeout: 30
+  architecture: arm64
+  apiGateway:
+    throttle:
+      burstLimit: 100
+      rateLimit: 50
+
+  environment:
+    NODE_ENV: ${self:provider.stage}
+    DATABASE_URL: ${env:DATABASE_URL}
+    SUPABASE_URL: ${env:SUPABASE_URL}
+    SUPABASE_JWT_SECRET: ${env:SUPABASE_JWT_SECRET}
+    S3_CAPTURES_BUCKET: ${env:S3_CAPTURES_BUCKET}
+    CLOUDFRONT_URL: ${env:CLOUDFRONT_URL}
+    GROK_API_KEY_SSM_PATH: /nimbus/${self:provider.stage}/grok-api-key
+    GEMINI_API_KEY_SSM_PATH: /nimbus/${self:provider.stage}/gemini-api-key
+    GEMINI_API_KEY_SSM_PATH_2: /nimbus/${self:provider.stage}/gemini-api-key-2
+    GEMINI_API_KEY_SSM_PATH_3: /nimbus/${self:provider.stage}/gemini-api-key-3
+    GEMINI_API_KEY_SSM_PATH_4: /nimbus/${self:provider.stage}/gemini-api-key-4
+    GEMINI_API_KEY_SSM_PATH_5: /nimbus/${self:provider.stage}/gemini-api-key-5
+    GEMINI_API_KEY_SSM_PATH_6: /nimbus/${self:provider.stage}/gemini-api-key-6
+    GEMINI_API_KEY_SSM_PATH_7: /nimbus/${self:provider.stage}/gemini-api-key-7
+    GEMINI_API_KEY_SSM_PATH_8: /nimbus/${self:provider.stage}/gemini-api-key-8
+    GEMINI_API_KEY_SSM_PATH_9: /nimbus/${self:provider.stage}/gemini-api-key-9
+    GEMINI_API_KEY_SSM_PATH_10: /nimbus/${self:provider.stage}/gemini-api-key-10
+    OPENAI_EMBEDDINGS_API_KEY_SSM_PATH: /nimbus/${self:provider.stage}/openai-embeddings-api-key
+    ALLOWED_ORIGIN: ${env:ALLOWED_ORIGIN, 'http://localhost:3000'}
+    RATE_LIMIT_TABLE: nimbus-rate-limits-${self:provider.stage}
+    # Stripe configuration (SSM paths for secrets, direct values for non-secrets)
+    STRIPE_SECRET_KEY_SSM_PATH: /nimbus/${self:provider.stage}/stripe-secret-key
+    STRIPE_WEBHOOK_SECRET_SSM_PATH: /nimbus/${self:provider.stage}/stripe-webhook-secret
+    STRIPE_PRO_PRICE_ID: ${env:STRIPE_PRO_PRICE_ID}
+    STRIPE_SUCCESS_URL: ${env:STRIPE_SUCCESS_URL, 'https://nimbusai.cloud/payment/success'}
+    STRIPE_CANCEL_URL: ${env:STRIPE_CANCEL_URL, 'https://nimbusai.cloud/payment/cancel'}
+    FREE_MONTHLY_LIMIT_CENTS: ${env:FREE_MONTHLY_LIMIT_CENTS, '200'}
+    PRO_MONTHLY_LIMIT_CENTS: ${env:PRO_MONTHLY_LIMIT_CENTS, '600'}
+    # SSM paths for dynamic plan limits (changeable without deploy)
+    FREE_MONTHLY_LIMIT_SSM_PATH: /nimbus/${self:provider.stage}/free-monthly-limit-cents
+    PRO_MONTHLY_LIMIT_SSM_PATH: /nimbus/${self:provider.stage}/pro-monthly-limit-cents
+    MCP_JWT_SECRET_SSM_PATH: /nimbus/${self:provider.stage}/mcp-jwt-secret
+    # AI model configuration (changeable via SSM without redeploy)
+    AI_MODEL_PROMPT_A_SSM_PATH: /nimbus/${self:provider.stage}/ai-model-prompt-a
+    AI_MODEL_PROMPT_B_SSM_PATH: /nimbus/${self:provider.stage}/ai-model-prompt-b
+    AI_MODEL_CHAT_SSM_PATH: /nimbus/${self:provider.stage}/ai-model-chat
+
+  iam:
+    role:
+      statements:
+        # S3 permissions for capture uploads
+        - Effect: Allow
+          Action:
+            - s3:PutObject
+            - s3:GetObject
+            - s3:HeadObject
+            - s3:DeleteObject
+          Resource:
+            - arn:aws:s3:::${env:S3_CAPTURES_BUCKET}/*
+
+        # S3 bucket-level permissions (health check HeadBucket)
+        - Effect: Allow
+          Action:
+            - s3:ListBucket
+          Resource:
+            - arn:aws:s3:::${env:S3_CAPTURES_BUCKET}
+
+        # SSM Parameter Store read access for API keys
+        - Effect: Allow
+          Action:
+            - ssm:GetParameter
+          Resource:
+            - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/nimbus/${self:provider.stage}/*"
+
+        # DynamoDB permissions for rate limiting
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+          Resource:
+            - !GetAtt NimbusRateLimitsTable.Arn
+
+build:
+  esbuild:
+    bundle: true
+    minify: false
+    sourcemap: ${self:custom.sourcemap.${self:provider.stage}, false}
+    target: node20
+    platform: node
+    format: esm
+    banner:
+      js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);"
+
+plugins:
+  - serverless-offline
+  - serverless-domain-manager
+
+custom:
+  sourcemap:
+    dev: true
+    staging: false
+    prod: false
+  serverless-offline:
+    httpPort: 3001
+    lambdaPort: 3002
+  customDomain:
+    domainName: api.nimbusai.cloud
+    stage: prod
+    basePath: ''
+    certificateName: api.nimbusai.cloud
+    createRoute53Record: false
+    endpointType: regional
+    enabled: ${self:custom.domainEnabled.${self:provider.stage}, false}
+  domainEnabled:
+    prod: true
+    staging: false
+    dev: false
+
+package:
+  individually: true
+
+functions:
+  # ============================================================================
+  # Health Check
+  # ============================================================================
+  healthCheck:
+    handler: src/handlers/health.handler
+    description: Health check - verifies database and S3 connectivity
+    memorySize: 256
+    timeout: 10
+    events:
+      - http:
+          path: /health
+          method: get
+          cors: true
+
+  # ============================================================================
+  # User Management
+  # ============================================================================
+  createUser:
+    handler: src/handlers/users/create.handler
+    description: Create a new user after signup
+    events:
+      - http:
+          path: /users
+          method: post
+          cors: true
+
+  getUser:
+    handler: src/handlers/users/get.handler
+    description: Get current user profile
+    events:
+      - http:
+          path: /users/me
+          method: get
+          cors: true
+      - schedule:
+          rate: rate(5 minutes)
+          enabled: true
+
+  updateUserSettings:
+    handler: src/handlers/users/update.handler
+    description: Update user settings
+    events:
+      - http:
+          path: /users/me/settings
+          method: patch
+          cors: true
+
+  # ============================================================================
+  # API Key Management
+  # ============================================================================
+  createApiKey:
+    handler: src/handlers/api-keys/create.handler
+    description: Generate a new MCP API key
+    events:
+      - http:
+          path: /api-keys
+          method: post
+          cors: true
+
+  listApiKeys:
+    handler: src/handlers/api-keys/list.handler
+    description: List user's API keys
+    events:
+      - http:
+          path: /api-keys
+          method: get
+          cors: true
+
+  revokeApiKey:
+    handler: src/handlers/api-keys/revoke.handler
+    description: Revoke an API key
+    events:
+      - http:
+          path: /api-keys/{id}
+          method: delete
+          cors: true
+
+  # ============================================================================
+  # Capture Ingest Pipeline
+  # ============================================================================
+  prepareUpload:
+    handler: src/handlers/captures/prepare-upload.handler
+    description: Generate presigned S3 URLs for capture uploads
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /captures/prepare-upload
+          method: post
+          cors: true
+
+  batchCaptures:
+    handler: src/handlers/captures/batch.handler
+    description: Submit batch of capture metadata after S3 upload
+    memorySize: 512
+    timeout: 60
+    events:
+      - http:
+          path: /captures/batch
+          method: post
+          cors: true
+
+  deleteExpiredCaptures:
+    handler: src/handlers/captures/delete-expired.handler
+    description: Delete expired captures from PostgreSQL and S3
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /captures/expired
+          method: delete
+          cors: true
+
+  # ============================================================================
+  # Workflow Sync (Desktop → Cloud)
+  # ============================================================================
+  createWorkflow:
+    handler: src/handlers/workflows/create.handler
+    description: Create a workflow record when recording starts
+    events:
+      - http:
+          path: /workflows
+          method: post
+          cors: true
+
+  updateWorkflow:
+    handler: src/handlers/workflows/update.handler
+    description: Update workflow status and summary
+    events:
+      - http:
+          path: /workflows/{id}
+          method: put
+          cors: true
+
+  deleteWorkflow:
+    handler: src/handlers/workflows/delete.handler
+    description: Delete a workflow and all related data
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /workflows/{id}
+          method: delete
+          cors: true
+
+  # ============================================================================
+  # Analysis Sync (Desktop → Cloud)
+  # ============================================================================
+  batchAnalyses:
+    handler: src/handlers/analyses/batch.handler
+    description: Batch upload AI analyses from desktop
+    memorySize: 512
+    timeout: 60
+    events:
+      - http:
+          path: /analyses/batch
+          method: post
+          cors: true
+
+  # ============================================================================
+  # Tasks (Desktop → Cloud)
+  # ============================================================================
+  batchSessionResults:
+    handler: src/handlers/tasks/batch.handler
+    description: Upload session results (tasks, executions, steps, platforms)
+    memorySize: 512
+    timeout: 60
+    events:
+      - http:
+          path: /tasks/batch
+          method: post
+          cors: true
+
+  getAllTasks:
+    handler: src/handlers/tasks/get-all.handler
+    description: Get all tasks for the authenticated user
+    events:
+      - http:
+          path: /tasks
+          method: get
+          cors: true
+
+  getOneTask:
+    handler: src/handlers/tasks/get-one.handler
+    description: Get a single task with full detail (executions, steps, platforms)
+    events:
+      - http:
+          path: /tasks/{taskId}
+          method: get
+          cors: true
+
+  updateTask:
+    handler: src/handlers/tasks/update.handler
+    description: Update a task (rename, verify, etc.)
+    events:
+      - http:
+          path: /tasks/{taskId}
+          method: put
+          cors: true
+
+  deleteTask:
+    handler: src/handlers/tasks/delete.handler
+    description: Delete a task
+    events:
+      - http:
+          path: /tasks/{taskId}
+          method: delete
+          cors: true
+
+  getAgentNotes:
+    handler: src/handlers/tasks/get-notes.handler
+    description: Get all agent notes for the user (bulk sync)
+    events:
+      - http:
+          path: /agent-notes
+          method: get
+          cors: true
+
+  createTaskNote:
+    handler: src/handlers/tasks/create-note.handler
+    description: Create a user-authored agent note on a task
+    events:
+      - http:
+          path: /tasks/{taskId}/notes
+          method: post
+          cors: true
+
+  deleteTaskNote:
+    handler: src/handlers/tasks/delete-note.handler
+    description: Delete an agent note from a task
+    events:
+      - http:
+          path: /tasks/{taskId}/notes/{noteId}
+          method: delete
+          cors: true
+
+  # ============================================================================
+  # Platforms (Desktop → Cloud)
+  # ============================================================================
+  getAllPlatforms:
+    handler: src/handlers/platforms/get-all.handler
+    description: Get all platforms for the authenticated user
+    events:
+      - http:
+          path: /platforms
+          method: get
+          cors: true
+
+  # ============================================================================
+  # Question Sync (Desktop ↔ Cloud)
+  # ============================================================================
+  getPendingQuestions:
+    handler: src/handlers/questions/get-pending.handler
+    description: Fetch pending questions for the user (polled by desktop app)
+    events:
+      - http:
+          path: /questions/pending
+          method: get
+          cors: true
+
+  createQuestion:
+    handler: src/handlers/questions/create.handler
+    description: Sync a question generated by desktop AI
+    events:
+      - http:
+          path: /questions
+          method: post
+          cors: true
+
+  updateQuestion:
+    handler: src/handlers/questions/update.handler
+    description: Update question status (answered, dismissed)
+    events:
+      - http:
+          path: /questions/{id}
+          method: put
+          cors: true
+
+  # ============================================================================
+  # Usage Tracking
+  # ============================================================================
+  getUsageCurrent:
+    handler: src/handlers/usage/current.handler
+    description: Get current month AI usage summary
+    events:
+      - http:
+          path: /usage/current
+          method: get
+          cors: true
+      - schedule:
+          rate: rate(5 minutes)
+          enabled: true
+
+  batchApiUsages:
+    handler: src/handlers/usage/batch.handler
+    description: Sync API usage records from desktop
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /api-usages/batch
+          method: post
+          cors: true
+
+  # ============================================================================
+  # AI Model Configuration (changeable via SSM without redeploy)
+  # ============================================================================
+  aiModels:
+    handler: src/handlers/config/ai-models.handler
+    description: Return current AI model names for Prompt A, Prompt B, and Chat
+    memorySize: 256
+    timeout: 10
+    events:
+      - http:
+          path: /config/ai-models
+          method: get
+          cors: true
+
+  # ============================================================================
+  # AI Key Distribution (for direct Prompt B calls — bypasses API Gateway 29s timeout)
+  # ============================================================================
+  aiKey:
+    handler: src/handlers/config/ai-key.handler
+    description: Distribute Gemini API key for direct Prompt B calls
+    memorySize: 256
+    timeout: 10
+    events:
+      - http:
+          path: /config/ai-key
+          method: get
+          cors: true
+
+  # ============================================================================
+  # AI Proxy (C-7: API key never leaves backend)
+  # ============================================================================
+  aiProxy:
+    handler: src/handlers/ai-proxy.handler
+    description: Proxy AI analysis requests to xAI/Gemini (key stays server-side)
+    memorySize: 512
+    timeout: 120
+    events:
+      - http:
+          path: /ai/proxy
+          method: post
+          cors: true
+      - schedule:
+          rate: rate(5 minutes)
+          enabled: true
+
+  # ============================================================================
+  # MCP API Tools (API Key authenticated)
+  # ============================================================================
+  mcpTools:
+    handler: src/handlers/mcp/tools.handler
+    description: MCP - List available tools
+    memorySize: 512
+    timeout: 15
+    events:
+      - http:
+          path: /mcp/v1/tools
+          method: get
+          cors: true
+
+  mcpSearchTasks:
+    handler: src/handlers/mcp/search-tasks.handler
+    description: MCP - Search task patterns by query
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /mcp/v1/tools/nimbus_search_tasks
+          method: post
+          cors: true
+
+  mcpGetTask:
+    handler: src/handlers/mcp/get-task.handler
+    description: MCP - Get full task details with executions
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /mcp/v1/tools/nimbus_get_task
+          method: post
+          cors: true
+
+  mcpSearchPlatforms:
+    handler: src/handlers/mcp/search-platforms.handler
+    description: MCP - Search platforms by query
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /mcp/v1/tools/nimbus_search_platforms
+          method: post
+          cors: true
+
+  mcpSearchWorkflows:
+    handler: src/handlers/mcp/search-workflows.handler
+    description: MCP - Search workflows by query
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /mcp/v1/tools/nimbus_search_workflows
+          method: post
+          cors: true
+
+
+  mcpGetWorkflow:
+    handler: src/handlers/mcp/get-workflow.handler
+    description: MCP - Get high-level task breakdown for a workflow
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /mcp/v1/tools/nimbus_get_workflow
+          method: post
+          cors: true
+
+  mcpAddTaskNote:
+    handler: src/handlers/mcp/add-task-note.handler
+    description: MCP - Leave a note on a task for future agents
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /mcp/v1/tools/nimbus_add_task_note
+          method: post
+          cors: true
+
+  mcpAskUser:
+    handler: src/handlers/mcp/ask-user.handler
+    description: MCP - Queue a question for the user
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /mcp/v1/tools/nimbus_ask_user
+          method: post
+          cors: true
+
+  mcpGetQuestionStatus:
+    handler: src/handlers/mcp/ask-user.statusHandler
+    description: MCP - Get question status and answer
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /mcp/v1/questions/{questionId}
+          method: get
+          cors: true
+
+  # ============================================================================
+  # MCP Remote Server (OAuth-authenticated, for Claude Desktop custom connector)
+  # ============================================================================
+  mcpRemoteServer:
+    handler: src/handlers/mcp/remote-server.handler
+    description: MCP JSON-RPC endpoint for remote MCP clients (Claude Desktop)
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /mcp
+          method: post
+          cors: true
+      - http:
+          path: /mcp
+          method: get
+          cors: true
+      - http:
+          path: /mcp
+          method: delete
+          cors: true
+      - schedule:
+          rate: rate(5 minutes)
+          enabled: true
+
+  # ============================================================================
+  # OAuth 2.0 Endpoints (for MCP remote server authentication)
+  # ============================================================================
+  oauthMetadata:
+    handler: src/handlers/oauth/metadata.handler
+    description: OAuth server metadata (RFC 8414) and protected resource metadata
+    memorySize: 128
+    timeout: 10
+    events:
+      - http:
+          path: /.well-known/oauth-authorization-server
+          method: get
+          cors: true
+      - http:
+          path: /.well-known/oauth-protected-resource
+          method: get
+          cors: true
+
+  oauthRegister:
+    handler: src/handlers/oauth/register.handler
+    description: OAuth dynamic client registration (RFC 7591)
+    memorySize: 256
+    timeout: 15
+    events:
+      - http:
+          path: /oauth/register
+          method: post
+          cors: true
+      - http:
+          path: /oauth/register
+          method: options
+          cors: true
+
+  oauthAuthorize:
+    handler: src/handlers/oauth/authorize.handler
+    description: OAuth authorization endpoint (renders API key entry page)
+    memorySize: 512
+    timeout: 30
+    events:
+      - http:
+          path: /oauth/authorize
+          method: get
+          cors: true
+      - http:
+          path: /oauth/authorize
+          method: post
+          cors: true
+
+  oauthToken:
+    handler: src/handlers/oauth/token.handler
+    description: OAuth token endpoint (code exchange + refresh)
+    memorySize: 256
+    timeout: 15
+    events:
+      - http:
+          path: /oauth/token
+          method: post
+          cors: true
+      - http:
+          path: /oauth/token
+          method: options
+          cors: true
+
+  # ============================================================================
+  # Subscriptions
+  # ============================================================================
+  createCheckoutSession:
+    handler: src/handlers/subscriptions/checkout.handler
+    description: Create Stripe Checkout session for Pro subscription
+    memorySize: 512
+    timeout: 15
+    events:
+      - http:
+          path: /subscriptions/checkout
+          method: post
+          cors: true
+      - schedule:
+          rate: rate(5 minutes)
+          enabled: true
+
+  createPortalSession:
+    handler: src/handlers/subscriptions/portal.handler
+    description: Create Stripe Customer Portal session
+    memorySize: 512
+    timeout: 15
+    events:
+      - http:
+          path: /subscriptions/portal
+          method: post
+          cors: true
+      - schedule:
+          rate: rate(5 minutes)
+          enabled: true
+
+  getSubscriptionStatus:
+    handler: src/handlers/subscriptions/status.handler
+    description: Get current subscription status
+    memorySize: 512
+    timeout: 10
+    events:
+      - http:
+          path: /subscriptions/status
+          method: get
+          cors: true
+      - schedule:
+          rate: rate(5 minutes)
+          enabled: true
+
+  # ============================================================================
+  # Webhooks (no auth — uses signature verification)
+  # ============================================================================
+  stripeWebhook:
+    handler: src/handlers/webhooks/stripe.handler
+    description: Handle Stripe webhook events
+    memorySize: 256
+    timeout: 30
+    events:
+      - http:
+          path: /webhooks/stripe
+          method: post
+
+resources:
+  Resources:
+    # CORS configuration for 4xx responses
+    GatewayResponseDefault4XX:
+      Type: AWS::ApiGateway::GatewayResponse
+      Properties:
+        ResponseParameters:
+          gatewayresponse.header.Access-Control-Allow-Origin: "'${self:provider.environment.ALLOWED_ORIGIN}'"
+          gatewayresponse.header.Access-Control-Allow-Headers: "'Content-Type,Authorization,X-Amz-Date,X-Api-Key,X-Amz-Security-Token'"
+          gatewayresponse.header.Access-Control-Allow-Methods: "'GET,POST,PUT,PATCH,DELETE,OPTIONS'"
+        ResponseType: DEFAULT_4XX
+        RestApiId:
+          Ref: ApiGatewayRestApi
+
+    # CORS configuration for 5xx responses
+    GatewayResponseDefault5XX:
+      Type: AWS::ApiGateway::GatewayResponse
+      Properties:
+        ResponseParameters:
+          gatewayresponse.header.Access-Control-Allow-Origin: "'${self:provider.environment.ALLOWED_ORIGIN}'"
+          gatewayresponse.header.Access-Control-Allow-Headers: "'Content-Type,Authorization,X-Amz-Date,X-Api-Key,X-Amz-Security-Token'"
+          gatewayresponse.header.Access-Control-Allow-Methods: "'GET,POST,PUT,PATCH,DELETE,OPTIONS'"
+        ResponseType: DEFAULT_5XX
+        RestApiId:
+          Ref: ApiGatewayRestApi
+
+    # DynamoDB table for distributed rate limiting
+    NimbusRateLimitsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: nimbus-rate-limits-${self:provider.stage}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: pk
+            AttributeType: S
+        KeySchema:
+          - AttributeName: pk
+            KeyType: HASH
+        TimeToLiveSpecification:
+          AttributeName: ttl
+          Enabled: true
+
+  Outputs:
+    ApiGatewayUrl:
+      Description: API Gateway URL
+      Value:
+        Fn::Sub: https://${ApiGatewayRestApi}.execute-api.${AWS::Region}.amazonaws.com/${self:provider.stage}
+      Export:
+        Name: ${self:service}-${self:provider.stage}-ApiGatewayUrl
